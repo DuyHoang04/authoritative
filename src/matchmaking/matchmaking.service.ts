@@ -11,6 +11,7 @@ interface PlayerInQueue {
     mode: Mode;
     joinedAt: number;
     name?: string;
+    
 }
 
 @Injectable()
