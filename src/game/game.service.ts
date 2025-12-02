@@ -32,6 +32,7 @@ export class GameService {
     private readonly MAP_WIDTH = 800;
     private readonly MAP_HEIGHT = 380;
     private readonly TANK_RADIUS = 18;
+    private readonly TANK_SPEED = 100;
     private readonly BULLET_RADIUS = 4;
     private readonly BULLET_DAMAGE = 25;
     private readonly SNAPSHOT_INTERVAL_MS = 1000 / 20;
@@ -110,7 +111,7 @@ export class GameService {
             id: userId,
             position: this.randomSpawnPosition(),
             direction: 0,
-            speed: 200,
+            speed: this.TANK_SPEED,
             hp: 100,
             lastUpdateTime: Date.now(),
             score: 0,
