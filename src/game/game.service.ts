@@ -36,7 +36,7 @@ export class GameService {
     private readonly BULLET_DAMAGE = 25;
     private readonly SNAPSHOT_INTERVAL_MS = 1000 / 20;
     private readonly RESPAWN_DELAY_MS = 10_000;
-    private readonly SHOT_COOLDOWN_MS = 200;
+    private readonly SHOT_COOLDOWN_MS = 400;
     private readonly MAX_AMMO = 20;
     private readonly RELOAD_TIME_MS = 3_000;
 
@@ -546,30 +546,70 @@ export class GameService {
 
         const dx = target.position.x - bot.position.x;
         const dy = target.position.y - bot.position.y;
+        const dist = Math.sqrt(bestDistSq);
 
-        // Di chuyển đuổi theo target rất đơn giản
-        if (Math.abs(dx) > 5) {
-            if (dx > 0) input.right = true;
-            else input.left = true;
-        }
-        if (Math.abs(dy) > 5) {
-            if (dy > 0) input.down = true;
-            else input.up = true;
+        // khoảng cách với tank player
+        const IDEAL_DIST = 180;
+        const DIST_TOL = 40; // cho phép dao động ±40
+
+        // di chuyển
+        if (dist > IDEAL_DIST + DIST_TOL) {
+            // xa ⇒ tiến lại gần (đuổi nhẹ thôi)
+            if (Math.abs(dx) > 5) {
+                if (dx > 0) input.right = true;
+                else input.left = true;
+            }
+            if (Math.abs(dy) > 5) {
+                if (dy > 0) input.down = true;
+                else input.up = true;
+            }
+        } else if (dist < IDEAL_DIST - DIST_TOL) {
+            // gần ⇒ lùi ra xa
+            if (Math.abs(dx) > 5) {
+                if (dx > 0) input.left = true;
+                else input.right = true;
+            }
+            if (Math.abs(dy) > 5) {
+                if (dy > 0) input.up = true;
+                else input.down = true;
+            }
+        } else {
+            // Đang trong khoảng đẹp ⇒ thỉnh thoảng mới nhúc nhích
+            if (Math.random() < 0.02) {
+                // 2% tick random i chuyển
+                if (Math.random() < 0.5) input.left = true;
+                else input.right = true;
+            }
         }
 
-        // Xoay nòng về phía target
+        // xoay pháo
         const desiredAngle = Math.atan2(dy, dx);
         let diff = desiredAngle - bot.direction;
         while (diff > Math.PI) diff -= 2 * Math.PI;
         while (diff < -Math.PI) diff += 2 * Math.PI;
 
-        const ROT_EPS = 0.1;
+        const ROT_EPS = 0.15; // cho xoay chậm hơn
         if (diff > ROT_EPS) input.rotateRight = true;
         else if (diff < -ROT_EPS) input.rotateLeft = true;
 
-        // Bắn nếu gần đúng hướng và khoảng cách < 400px
-        if (Math.abs(diff) < 0.2 && bestDistSq < 400 * 400) {
-            input.shoot = true;
+        // ========== BẮN ==========
+        // Bot chỉ bắn khi:
+        //  - Hướng tương đối đúng
+        //  - Khoảng cách trong range đẹp
+        //  - Và có random để nó bắn hụt / không bắn
+        const AIM_EPS = 0.25;
+        const MIN_SHOOT_DIST = 120;
+        const MAX_SHOOT_DIST = 260;
+
+        if (
+            Math.abs(diff) < AIM_EPS &&
+            dist > MIN_SHOOT_DIST &&
+            dist < MAX_SHOOT_DIST
+        ) {
+            // 50% tick mới bắn ⇒ ngu hơn
+            if (Math.random() < 0.5) {
+                input.shoot = true;
+            }
         }
 
         return input;
