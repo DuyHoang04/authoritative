@@ -11,12 +11,13 @@ interface PlayerInQueue {
     mode: Mode;
     joinedAt: number;
     name?: string;
-    
+    botTimeout?: NodeJS.Timeout;
 }
 
 @Injectable()
 export class MatchmakingService {
     private readonly logger = new Logger(MatchmakingService.name);
+    private readonly BOT_WAIT_MS = 10_000; // 10s ko kiếm dc thì cho bot vào
 
     private queues: Map<Mode, PlayerInQueue[]> = new Map();
 
@@ -31,7 +32,7 @@ export class MatchmakingService {
     }
 
     // find matcj
-    async enqueue(player: PlayerInQueue) {
+    async enqueue(player: Omit<PlayerInQueue, 'botTimeout' | 'joinedAt'>) {
         const { mode, userId } = player;
 
         if (!this.queues.has(mode)) {
@@ -45,30 +46,43 @@ export class MatchmakingService {
             return;
         }
 
-        queue.push(player);
+        const entry: PlayerInQueue = {
+            ...player,
+            joinedAt: Date.now(),
+            botTimeout: undefined,
+        };
+
+        queue.push(entry);
         this.logger.log(
             `User ${userId} joined matchmaking queue (${mode}). Queue size=${queue.length}`,
         );
 
         await this.tryMatch(mode);
-    }
 
-    cancel(userId: string) {
-        for (const [mode, queue] of this.queues) {
-            const before = queue.length;
-
-            const filtered = queue.filter(p => p.userId !== userId);
-            this.queues.set(mode, filtered);
-            if (filtered.length !== before) {
-                this.queues.set(mode, filtered);
+        if (queue.length === 1) {
+            const p = queue[0];
+            if (!p.botTimeout) {
+                p.botTimeout = setTimeout(() => {
+                    this.createBotMatch(mode, p.userId);
+                }, this.BOT_WAIT_MS);
                 this.logger.log(
-                    `User ${userId} removed from queue (${mode}). Size=${filtered.length}`,
+                    `Scheduled bot match for ${p.userId} after ${this.BOT_WAIT_MS}ms`,
                 );
             }
         }
     }
 
-    // disconnect
+    cancel(userId: string) {
+        for (const [mode, queue] of this.queues) {
+            const idx = queue.findIndex((p) => p.userId === userId);
+            if (idx !== -1) {
+                const [p] = queue.splice(idx, 1);
+                if (p.botTimeout) clearTimeout(p.botTimeout);
+                this.logger.log(`User ${userId} canceled queue (${mode})`);
+            }
+        }
+    }
+
     handleDisconnect(userId: string) {
         this.cancel(userId);
     }
@@ -85,6 +99,14 @@ export class MatchmakingService {
         }
 
         const players = queue.splice(0, needed);
+
+        for (const p of players) {
+            if (p.botTimeout) {
+                clearTimeout(p.botTimeout);
+                p.botTimeout = undefined;
+            }
+        }
+
 
         const roomName = `Ranked ${mode} ${new Date().toISOString()}`;
 
@@ -105,6 +127,7 @@ export class MatchmakingService {
                 roomId: room.id,
                 mode,
                 roomName: room.name,
+                isBotMatch: false,
             });
         }
 
@@ -119,6 +142,51 @@ export class MatchmakingService {
         if (queue && queue.length >= needed) {
             await this.tryMatch(mode);
         }
+    }
+
+
+    private async createBotMatch(mode: Mode, userId: string) {
+        const queue = this.queues.get(mode);
+        if (!queue) return;
+
+        // check xem user vẫn còn trong queue (có thể đã match/cancel)
+        const idx = queue.findIndex((p) => p.userId === userId);
+        if (idx === -1) return;
+
+        const [player] = queue.splice(idx, 1);
+        if (player.botTimeout) {
+            clearTimeout(player.botTimeout);
+            player.botTimeout = undefined;
+        }
+
+        const roomName = `BotMatch ${mode} ${new Date().toISOString()}`;
+        const room = await this.roomService.createRoomForPlayers(
+            roomName,
+            player.userId,
+        );
+
+        await this.gameService.createRoom(room.id);
+
+        // Join player thật
+        this.gameService.joinRoom(room.id, player.userId);
+        player.socket.join(room.id);
+
+        // Tạo bot id
+        const botId = `bot-${Date.now().toString(36)}`;
+        this.gameService.joinRoom(room.id, botId); // không có socket
+
+        // Thông báo client
+        player.socket.emit('matchFound', {
+            roomId: room.id,
+            mode,
+            roomName: room.name,
+            isBotMatch: true,
+            botId,
+        });
+
+        this.logger.log(
+            `Created BOT match room ${room.id} for user ${player.userId} vs ${botId}`,
+        );
     }
 
 

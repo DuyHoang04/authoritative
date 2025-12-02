@@ -141,7 +141,6 @@ export class GameGateway {
             name: user.name,
             socket: client,
             mode,
-            joinedAt: Date.now(),
         });
 
         client.emit('matchSearching', { mode });

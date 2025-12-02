@@ -32,11 +32,12 @@ export class GameService {
     private readonly MAP_WIDTH = 800;
     private readonly MAP_HEIGHT = 380;
     private readonly TANK_RADIUS = 18;
+    private readonly TANK_SPEED = 100;
     private readonly BULLET_RADIUS = 4;
     private readonly BULLET_DAMAGE = 25;
     private readonly SNAPSHOT_INTERVAL_MS = 1000 / 20;
     private readonly RESPAWN_DELAY_MS = 10_000;
-    private readonly SHOT_COOLDOWN_MS = 200;
+    private readonly SHOT_COOLDOWN_MS = 400;
     private readonly MAX_AMMO = 20;
     private readonly RELOAD_TIME_MS = 3_000;
 
@@ -110,7 +111,7 @@ export class GameService {
             id: userId,
             position: this.randomSpawnPosition(),
             direction: 0,
-            speed: 200,
+            speed: this.TANK_SPEED,
             hp: 100,
             lastUpdateTime: Date.now(),
             score: 0,
@@ -237,6 +238,21 @@ export class GameService {
         if (now - lastSnap >= this.SNAPSHOT_INTERVAL_MS) {
             this.broadcastState(roomId, room, now);
             this.lastSnapshotAt.set(roomId, now);
+        }
+
+        for (const [userId, tank] of room.tanks) {
+            if (this.isBot(userId) && !tank.isDead && room.match.isActive) {
+                const botInput = this.computeBotInput(room, tank, dt, now);
+                room.inputs.set(userId, botInput);
+            }
+        }
+
+        // Sau đó mới xử lý applyInput cho mọi tank (người + bot)
+        for (const [userId, tank] of room.tanks) {
+            if (tank.isDead) continue;
+            const input = room.inputs.get(userId);
+            if (!input) continue;
+            this.applyInputToTank(room, tank, input, dt, now);
         }
     }
 
@@ -383,19 +399,33 @@ export class GameService {
         room.match.isActive = false;
         room.match.finishedAt = now;
 
-        const stats = Array.from(room.tanks.values()).map((t) => ({
-            userId: t.id,
-            kills: t.kills,
-            deaths: t.deaths,
-            score: t.score,
-        }));
+        const stats = Array.from(room.tanks.values())
+            .filter((t) => !this.isBot(t.id))         // 👈 bỏ bot
+            .map((t) => ({
+                userId: t.id,
+                kills: t.kills,
+                deaths: t.deaths,
+                score: t.score,
+            }));
 
-        await this.matchService.finishMatch(room.match.id, winnerUserId, stats);
+        // Nếu winner là bot thì chọn human có score cao nhất để ghi vào DB
+        let dbWinnerId = winnerUserId;
+        if (this.isBot(winnerUserId)) {
+            let best: Tank | null = null;
+            for (const [uid, t] of room.tanks) {
+                if (this.isBot(uid)) continue;
+                if (!best || (t.score ?? 0) > (best.score ?? 0)) best = t;
+            }
+            if (best) dbWinnerId = best.id;
+        }
+
+        await this.matchService.finishMatch(room.match.id, dbWinnerId, stats);
 
         this.logger.log(
-            `Match ${room.match.id} in room ${roomId} ended. Winner: ${winnerUserId}`,
+            `Match ${room.match.id} in room ${roomId} ended. Winner(human or mapped): ${dbWinnerId}`,
         );
     }
+
 
     private broadcastState(roomId: string, room: GameRoom, now: number) {
         const state = {
@@ -476,4 +506,114 @@ export class GameService {
 
         return distanceSquared <= radius * radius;
     }
+
+    private isBot(userId: string) {
+        return userId.startsWith('bot-');
+    }
+
+
+    private computeBotInput(
+        room: GameRoom,
+        bot: Tank,
+        dt: number,
+        now: number,
+    ): PlayerInput {
+        // Tìm player người thật gần nhất
+        let target: Tank | null = null;
+        let bestDistSq = Infinity;
+
+        for (const [uid, t] of room.tanks) {
+            if (this.isBot(uid) || t.isDead) continue;
+            const dx = t.position.x - bot.position.x;
+            const dy = t.position.y - bot.position.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                target = t;
+            }
+        }
+
+        const input: PlayerInput = {
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+            rotateLeft: false,
+            rotateRight: false,
+            shoot: false,
+        };
+
+        if (!target) return input; // không có ai → đứng im
+
+        const dx = target.position.x - bot.position.x;
+        const dy = target.position.y - bot.position.y;
+        const dist = Math.sqrt(bestDistSq);
+
+        // khoảng cách với tank player
+        const IDEAL_DIST = 180;
+        const DIST_TOL = 40; // cho phép dao động ±40
+
+        // di chuyển
+        if (dist > IDEAL_DIST + DIST_TOL) {
+            // xa ⇒ tiến lại gần (đuổi nhẹ thôi)
+            if (Math.abs(dx) > 5) {
+                if (dx > 0) input.right = true;
+                else input.left = true;
+            }
+            if (Math.abs(dy) > 5) {
+                if (dy > 0) input.down = true;
+                else input.up = true;
+            }
+        } else if (dist < IDEAL_DIST - DIST_TOL) {
+            // gần ⇒ lùi ra xa
+            if (Math.abs(dx) > 5) {
+                if (dx > 0) input.left = true;
+                else input.right = true;
+            }
+            if (Math.abs(dy) > 5) {
+                if (dy > 0) input.up = true;
+                else input.down = true;
+            }
+        } else {
+            // Đang trong khoảng đẹp ⇒ thỉnh thoảng mới nhúc nhích
+            if (Math.random() < 0.02) {
+                // 2% tick random i chuyển
+                if (Math.random() < 0.5) input.left = true;
+                else input.right = true;
+            }
+        }
+
+        // xoay pháo
+        const desiredAngle = Math.atan2(dy, dx);
+        let diff = desiredAngle - bot.direction;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+
+        const ROT_EPS = 0.15; // cho xoay chậm hơn
+        if (diff > ROT_EPS) input.rotateRight = true;
+        else if (diff < -ROT_EPS) input.rotateLeft = true;
+
+        // ========== BẮN ==========
+        // Bot chỉ bắn khi:
+        //  - Hướng tương đối đúng
+        //  - Khoảng cách trong range đẹp
+        //  - Và có random để nó bắn hụt / không bắn
+        const AIM_EPS = 0.25;
+        const MIN_SHOOT_DIST = 120;
+        const MAX_SHOOT_DIST = 260;
+
+        if (
+            Math.abs(diff) < AIM_EPS &&
+            dist > MIN_SHOOT_DIST &&
+            dist < MAX_SHOOT_DIST
+        ) {
+            // 50% tick mới bắn ⇒ ngu hơn
+            if (Math.random() < 0.5) {
+                input.shoot = true;
+            }
+        }
+
+        return input;
+    }
+
 }
