@@ -238,6 +238,21 @@ export class GameService {
             this.broadcastState(roomId, room, now);
             this.lastSnapshotAt.set(roomId, now);
         }
+
+        for (const [userId, tank] of room.tanks) {
+            if (this.isBot(userId) && !tank.isDead && room.match.isActive) {
+                const botInput = this.computeBotInput(room, tank, dt, now);
+                room.inputs.set(userId, botInput);
+            }
+        }
+
+        // Sau đó mới xử lý applyInput cho mọi tank (người + bot)
+        for (const [userId, tank] of room.tanks) {
+            if (tank.isDead) continue;
+            const input = room.inputs.get(userId);
+            if (!input) continue;
+            this.applyInputToTank(room, tank, input, dt, now);
+        }
     }
 
     private applyInputToTank(
@@ -383,19 +398,33 @@ export class GameService {
         room.match.isActive = false;
         room.match.finishedAt = now;
 
-        const stats = Array.from(room.tanks.values()).map((t) => ({
-            userId: t.id,
-            kills: t.kills,
-            deaths: t.deaths,
-            score: t.score,
-        }));
+        const stats = Array.from(room.tanks.values())
+            .filter((t) => !this.isBot(t.id))         // 👈 bỏ bot
+            .map((t) => ({
+                userId: t.id,
+                kills: t.kills,
+                deaths: t.deaths,
+                score: t.score,
+            }));
 
-        await this.matchService.finishMatch(room.match.id, winnerUserId, stats);
+        // Nếu winner là bot thì chọn human có score cao nhất để ghi vào DB
+        let dbWinnerId = winnerUserId;
+        if (this.isBot(winnerUserId)) {
+            let best: Tank | null = null;
+            for (const [uid, t] of room.tanks) {
+                if (this.isBot(uid)) continue;
+                if (!best || (t.score ?? 0) > (best.score ?? 0)) best = t;
+            }
+            if (best) dbWinnerId = best.id;
+        }
+
+        await this.matchService.finishMatch(room.match.id, dbWinnerId, stats);
 
         this.logger.log(
-            `Match ${room.match.id} in room ${roomId} ended. Winner: ${winnerUserId}`,
+            `Match ${room.match.id} in room ${roomId} ended. Winner(human or mapped): ${dbWinnerId}`,
         );
     }
+
 
     private broadcastState(roomId: string, room: GameRoom, now: number) {
         const state = {
@@ -476,4 +505,74 @@ export class GameService {
 
         return distanceSquared <= radius * radius;
     }
+
+    private isBot(userId: string) {
+        return userId.startsWith('bot-');
+    }
+
+
+    private computeBotInput(
+        room: GameRoom,
+        bot: Tank,
+        dt: number,
+        now: number,
+    ): PlayerInput {
+        // Tìm player người thật gần nhất
+        let target: Tank | null = null;
+        let bestDistSq = Infinity;
+
+        for (const [uid, t] of room.tanks) {
+            if (this.isBot(uid) || t.isDead) continue;
+            const dx = t.position.x - bot.position.x;
+            const dy = t.position.y - bot.position.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                target = t;
+            }
+        }
+
+        const input: PlayerInput = {
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+            rotateLeft: false,
+            rotateRight: false,
+            shoot: false,
+        };
+
+        if (!target) return input; // không có ai → đứng im
+
+        const dx = target.position.x - bot.position.x;
+        const dy = target.position.y - bot.position.y;
+
+        // Di chuyển đuổi theo target rất đơn giản
+        if (Math.abs(dx) > 5) {
+            if (dx > 0) input.right = true;
+            else input.left = true;
+        }
+        if (Math.abs(dy) > 5) {
+            if (dy > 0) input.down = true;
+            else input.up = true;
+        }
+
+        // Xoay nòng về phía target
+        const desiredAngle = Math.atan2(dy, dx);
+        let diff = desiredAngle - bot.direction;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+
+        const ROT_EPS = 0.1;
+        if (diff > ROT_EPS) input.rotateRight = true;
+        else if (diff < -ROT_EPS) input.rotateLeft = true;
+
+        // Bắn nếu gần đúng hướng và khoảng cách < 400px
+        if (Math.abs(diff) < 0.2 && bestDistSq < 400 * 400) {
+            input.shoot = true;
+        }
+
+        return input;
+    }
+
 }
