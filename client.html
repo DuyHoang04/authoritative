@@ -1,0 +1,1430 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <title>Tank Battle Client</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Socket.io -->
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <!-- Google Identity Services -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #050816;
+      --panel: #111827;
+      --panel-soft: #1f2937;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.15);
+      --danger: #f97373;
+      --text: #e5e7eb;
+      --text-soft: #9ca3af;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --shadow-soft: 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+        sans-serif;
+    }
+
+    body {
+      background: radial-gradient(circle at top, #1f2937 0, #020617 55%, #000 100%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .app {
+      position: relative;
+      width: 100%;
+      max-width: 1200px;
+      background: linear-gradient(135deg, rgba(31, 41, 55, 0.92), rgba(15, 23, 42, 0.96));
+      border-radius: 24px;
+      padding: 20px;
+      box-shadow: var(--shadow-soft);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      backdrop-filter: blur(18px);
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      gap: 12px;
+    }
+
+    .title {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .title h1 {
+      font-size: 24px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .title h1 span.logo {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 30% 20%, #bfdbfe, #1d4ed8);
+      color: #0b1120;
+      font-weight: 800;
+      font-size: 16px;
+    }
+
+    .title p {
+      font-size: 13px;
+      color: var(--text-soft);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background:
+        radial-gradient(circle at top left, rgba(56, 189, 248, 0.06), transparent 40%),
+        radial-gradient(circle at bottom right, rgba(96, 165, 250, 0.09), transparent 45%),
+        var(--panel);
+      border-radius: var(--radius-lg);
+      padding: 14px 14px 16px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.6);
+    }
+
+    .card h2 {
+      font-size: 15px;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      color: var(--text-soft);
+    }
+
+    .section {
+      margin-bottom: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.3);
+    }
+
+    .section:last-child {
+      border-bottom: none;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    label {
+      font-size: 12px;
+      color: var(--text-soft);
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 9px;
+      border: 1px solid rgba(55, 65, 81, 0.9);
+      background: rgba(15, 23, 42, 0.95);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border 0.15s, box-shadow 0.15s, background 0.15s;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.7);
+      background: #020617;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: linear-gradient(135deg, #1d4ed8, #60a5fa);
+      color: white;
+      box-shadow: 0 7px 16px rgba(37, 99, 235, 0.6);
+      transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.1s;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.05);
+      box-shadow: 0 9px 24px rgba(37, 99, 235, 0.8);
+    }
+
+    button:active {
+      transform: translateY(1px) scale(0.99);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.8);
+    }
+
+    button.secondary {
+      background: linear-gradient(135deg, #111827, #1f2937);
+      color: var(--text-soft);
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      box-shadow: 0 5px 16px rgba(15, 23, 42, 0.9);
+    }
+
+    button.danger {
+      background: linear-gradient(135deg, #b91c1c, #f97373);
+      box-shadow: 0 7px 18px rgba(185, 28, 28, 0.7);
+    }
+
+    .hint {
+      font-size: 11px;
+      color: var(--text-soft);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    .pill {
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(75, 85, 99, 0.7);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #ef4444;
+      box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.2);
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .status-text {
+      font-size: 12px;
+      color: var(--text-soft);
+    }
+
+    .status-text strong {
+      color: var(--accent);
+    }
+
+    .players-list {
+      max-height: 140px;
+      overflow-y: auto;
+      padding: 6px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(55, 65, 81, 0.8);
+      font-size: 12px;
+    }
+
+    .players-list-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 3px;
+      border-radius: 8px;
+    }
+
+    .players-list-item:nth-child(odd) {
+      background: rgba(15, 23, 42, 0.9);
+    }
+
+    .players-list-item:nth-child(even) {
+      background: rgba(30, 41, 59, 0.9);
+    }
+
+    .players-list-item span.name {
+      font-weight: 500;
+    }
+
+    .players-list-item span.id {
+      font-size: 10px;
+      color: var(--text-soft);
+    }
+
+    .players-list-item .me {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.1);
+      color: #4ade80;
+      border: 1px solid rgba(34, 197, 94, 0.7);
+    }
+
+    .chat-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .chat-messages {
+      height: 150px;
+      border-radius: var(--radius-md);
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(55, 65, 81, 0.9);
+      padding: 6px 8px;
+      font-size: 12px;
+      overflow-y: auto;
+    }
+
+    .chat-line {
+      margin-bottom: 4px;
+      line-height: 1.25;
+    }
+
+    .chat-name {
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .chat-self {
+      color: #4ade80;
+    }
+
+    .chat-system {
+      color: #eab308;
+    }
+
+    .chat-input-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .chat-input-row input[type="text"] {
+      flex: 1;
+    }
+
+    .log-box {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--text-soft);
+      max-height: 110px;
+      overflow-y: auto;
+      background: rgba(15, 23, 42, 0.95);
+      border-radius: var(--radius-md);
+      padding: 6px 8px;
+      border: 1px dashed rgba(75, 85, 99, 0.9);
+    }
+
+    .log-line {
+      margin-bottom: 2px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .log-line span.tag {
+      font-size: 10px;
+      padding: 0 4px;
+      border-radius: 6px;
+      margin-right: 4px;
+    }
+
+    .log-tag-info {
+      background: rgba(59, 130, 246, 0.25);
+      color: #bfdbfe;
+    }
+
+    .log-tag-warn {
+      background: rgba(234, 179, 8, 0.2);
+      color: #facc15;
+    }
+
+    .log-tag-err {
+      background: rgba(248, 113, 113, 0.2);
+      color: #fecaca;
+    }
+
+    .game-card {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    #gameCanvas {
+      width: 100%;
+      height: 380px;
+      border-radius: var(--radius-lg);
+      border: 1px solid rgba(55, 65, 81, 0.9);
+      background: radial-gradient(circle at top, #0b1120, #020617 55%, #000 100%);
+      display: block;
+    }
+
+    .game-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      gap: 8px;
+    }
+
+    .match-info {
+      font-size: 11px;
+      color: var(--text-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .match-badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(248, 250, 252, 0.25);
+    }
+
+    .match-badge.active {
+      background: rgba(34, 197, 94, 0.1);
+      color: #4ade80;
+      border-color: rgba(34, 197, 94, 0.7);
+    }
+
+    .match-badge.finished {
+      background: rgba(248, 113, 113, 0.1);
+      color: #fecaca;
+      border-color: rgba(248, 113, 113, 0.7);
+    }
+
+    .game-footer {
+      margin-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--text-soft);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .keys {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .key-pill {
+      padding: 3px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      background: rgba(15, 23, 42, 0.9);
+    }
+
+    .scoreboard {
+      margin-top: 8px;
+      padding: 6px 8px;
+      background: rgba(15, 23, 42, 0.95);
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(55, 65, 81, 0.9);
+      font-size: 11px;
+      max-height: 160px;
+      overflow-y: auto;
+    }
+
+    .scoreboard table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .scoreboard th,
+    .scoreboard td {
+      padding: 3px 4px;
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    .scoreboard th {
+      color: var(--text-soft);
+      border-bottom: 1px solid rgba(55, 65, 81, 0.9);
+      font-weight: 500;
+      font-size: 11px;
+    }
+
+    .scoreboard tr.me {
+      background: rgba(34, 197, 94, 0.1);
+    }
+
+    .scoreboard tr.finished-winner {
+      background: rgba(234, 179, 8, 0.12);
+    }
+
+    .scoreboard td.status-dead {
+      color: #f97373;
+    }
+
+    .scoreboard td.status-alive {
+      color: #4ade80;
+    }
+
+    /* Match overlay */
+    .match-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .match-overlay-inner {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.96);
+      border-radius: 20px;
+      padding: 18px 24px;
+      border: 1px solid rgba(148, 163, 184, 0.7);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+      max-width: 360px;
+      text-align: center;
+    }
+
+    .match-overlay-title {
+      font-size: 18px;
+      margin-bottom: 6px;
+    }
+
+    .match-overlay-sub {
+      font-size: 13px;
+      color: var(--text-soft);
+      margin-bottom: 12px;
+    }
+
+    .match-overlay-winner {
+      font-size: 14px;
+      margin-bottom: 12px;
+      color: #fde68a;
+    }
+
+    .match-overlay button {
+      margin-top: 4px;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title">
+        <h1><span class="logo">T</span> Tank Battle Test Client</h1>
+        <p>Google login · Phòng · Chat · Kick · Match · Obstacles · Ammo</p>
+      </div>
+      <div class="pill">
+        <span class="pill-dot"></span>
+        <span id="connStatus">WS: Disconnected</span>
+      </div>
+    </div>
+
+    <div class="layout">
+      <!-- LEFT PANEL -->
+      <div class="card">
+        <!-- AUTH -->
+        <div class="section">
+          <h2>
+            Auth & Token
+            <span class="badge">Step 1</span>
+          </h2>
+          <div>
+            <!-- Google Identity Button -->
+            <div id="g_id_onload"
+              data-client_id="446728921764-23p0ma7lu2ndjgds6rhegoc2th0n8gar.apps.googleusercontent.com"
+              data-callback="handleCredentialResponse" data-auto_prompt="false">
+            </div>
+            <div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline"
+              data-text="continue_with" data-shape="rectangular" data-logo_alignment="left">
+            </div>
+            <p class="hint" style="margin-top:8px;">
+              1. Bấm nút Google để login.<br />
+              2. Client gửi idToken lên <code>POST /auth/google</code>.<br />
+              3. Backend trả <code>access_token</code> → được dán vào ô bên dưới.
+            </p>
+          </div>
+          <div style="margin-top: 8px;">
+            <label for="tokenInput">JWT Access Token</label>
+            <input type="text" id="tokenInput" placeholder="Hoặc dán access_token thủ công..." />
+            <div class="btn-row">
+              <button onclick="connectWs()">🟢 Connect WS</button>
+              <button class="secondary" onclick="disconnectWs()">⛔ Disconnect</button>
+            </div>
+            <div class="status-row">
+              <span class="status-text">
+                Me: <strong id="meName">(chưa login)</strong>
+              </span>
+              <span class="status-text">
+                UserId: <span id="meId" style="color:#a5b4fc;">-</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ROOM -->
+        <div class="section">
+          <h2>
+            Phòng & Người chơi
+            <span class="badge">Step 2</span>
+          </h2>
+          <div>
+            <div class="btn-row" style="margin-top:6px;">
+              <button onclick="findMatch()">🎯 Find Match (1v1)</button>
+              <button class="secondary" onclick="cancelMatch()">❌ Cancel</button>
+            </div>
+            <p class="hint">Find Match sẽ tự tạo phòng và add bạn vào khi đủ 2 người.</p>
+
+            <label for="roomNameInput">Tên phòng mới</label>
+            <input type="text" id="roomNameInput" placeholder="Ví dụ: Phòng Tank VIP" />
+            <div class="btn-row">
+              <button onclick="createRoom()">➕ Tạo phòng</button>
+            </div>
+          </div>
+          <div style="margin-top: 6px;">
+            <label for="roomIdInput">Room ID</label>
+            <input type="text" id="roomIdInput" placeholder="Dán Room ID để join..." />
+            <div class="btn-row">
+              <button onclick="joinRoom()">🚪 Join phòng</button>
+            </div>
+          </div>
+          <div class="status-row" style="margin-top: 6px;">
+            <span class="status-text">
+              Room hiện tại: <strong id="currentRoom">Chưa vào phòng</strong>
+            </span>
+          </div>
+          <div style="margin-top: 6px;">
+            <label>Người chơi trong phòng</label>
+            <div class="players-list" id="playersList"></div>
+          </div>
+        </div>
+
+        <!-- CHAT & KICK -->
+        <div class="section">
+          <h2>
+            Chat & Kick
+            <span class="badge">Step 3</span>
+          </h2>
+
+          <div class="chat-box">
+            <div class="chat-messages" id="chatMessages"></div>
+            <div class="chat-input-row">
+              <input type="text" id="chatInput" placeholder="Nhập tin nhắn và Enter..." />
+              <button class="secondary" onclick="sendChat()">💬 Gửi</button>
+            </div>
+          </div>
+
+          <div style="margin-top: 8px;">
+            <label for="kickUserIdInput">Kick userId (chỉ chủ phòng)</label>
+            <input type="text" id="kickUserIdInput" placeholder="Nhập userId cần kick..." />
+            <div class="btn-row">
+              <button class="danger" onclick="kickUser()">🛑 Kick</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- LOG -->
+        <div class="section">
+          <h2>
+            Logs
+            <span class="badge">Debug</span>
+          </h2>
+          <div class="log-box" id="logBox"></div>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL -->
+      <div class="card game-card">
+        <div class="game-top">
+          <h2>
+            Game View
+            <span class="badge">Step 4</span>
+          </h2>
+          <div class="match-info">
+            <div>
+              Trận: <span id="matchStatusText">chưa bắt đầu</span>
+            </div>
+            <div>
+              Mục tiêu: <span id="matchTarget">-</span> điểm •
+              <span id="matchStateLabel" class="match-badge">N/A</span>
+            </div>
+          </div>
+        </div>
+        <canvas id="gameCanvas" width="800" height="380"></canvas>
+        <div class="game-footer">
+          <div class="keys">
+            <span class="key-pill">W A S D – Di chuyển</span>
+            <span class="key-pill">Q / E – Xoay</span>
+            <span class="key-pill">J – Bắn</span>
+          </div>
+          <div class="status-text">
+            Tips: Mở 2 account Google, join cùng phòng để test obstacle, ammo, điểm & win.
+          </div>
+        </div>
+
+        <div class="scoreboard" id="scoreboard"></div>
+      </div>
+    </div>
+
+    <!-- MATCH OVERLAY -->
+    <div class="match-overlay hidden" id="matchOverlay">
+      <div class="match-overlay-inner">
+        <div class="match-overlay-title">Trận đấu kết thúc</div>
+        <div class="match-overlay-sub">First to <span id="overlayTargetScore">3</span> điểm.</div>
+        <div class="match-overlay-winner" id="overlayWinnerText">
+          Winner: ?
+        </div>
+        <button class="secondary" onclick="closeMatchOverlay()">Đã hiểu</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ================= CONFIG =================
+    const API_BASE = 'http://localhost:3000';
+    const WS_BASE = 'http://localhost:3000/game';
+
+    // ================= STATE =================
+    let socket = null;
+    let currentRoomId = null;
+    let myUserId = null;
+    let myName = null;
+
+    let inputState = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      rotateLeft: false,
+      rotateRight: false,
+      shoot: false,
+    };
+
+    let inputSender = null;
+    let lastShootTime = 0;
+    const SHOOT_COOLDOWN_MS = 200;
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let lastState = null;
+    let lastMatchWasActive = null;
+    let autoLeaveTimeout = null;
+
+    // ================= GOOGLE LOGIN =================
+    async function handleCredentialResponse(response) {
+      const idToken = response.credential;
+      try {
+        const res = await fetch(API_BASE + '/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert('Login fail: ' + (data.message || res.status));
+          return;
+        }
+        document.getElementById('tokenInput').value = data.access_token;
+        appendLog('Đã nhận access_token từ /auth/google', 'info');
+        alert('Login thành công! Token đã được dán, bấm Connect WS.');
+      } catch (err) {
+        console.error(err);
+        appendLog('Lỗi gọi /auth/google: ' + err.message, 'err');
+        alert('Error gọi /auth/google');
+      }
+    }
+
+    // ================= UTILS =================
+    function parseJwt(token) {
+      try {
+        const base64Url = token.split('.')[1];
+        const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+        const jsonPayload = decodeURIComponent(
+          atob(base64)
+            .split('')
+            .map(function (c) {
+              return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+            })
+            .join(''),
+        );
+        return JSON.parse(jsonPayload);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function setConnStatus(text, ok = false) {
+      const el = document.getElementById('connStatus');
+      el.textContent = text;
+      const dot = el.parentElement.querySelector('.pill-dot');
+      if (ok) {
+        dot.style.background = '#22c55e';
+        dot.style.boxShadow = '0 0 0 4px rgba(34, 197, 94, 0.2)';
+      } else {
+        dot.style.background = '#ef4444';
+        dot.style.boxShadow = '0 0 0 4px rgba(248, 113, 113, 0.2)';
+      }
+    }
+
+    function appendLog(message, type = 'info') {
+      const box = document.getElementById('logBox');
+      const line = document.createElement('div');
+      line.className = 'log-line';
+      const tag = document.createElement('span');
+      tag.classList.add('tag');
+      if (type === 'info') tag.classList.add('log-tag-info');
+      if (type === 'warn') tag.classList.add('log-tag-warn');
+      if (type === 'err') tag.classList.add('log-tag-err');
+      tag.textContent = type.toUpperCase();
+      line.appendChild(tag);
+      line.appendChild(document.createTextNode(' ' + message));
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function openMatchOverlay(winnerName, targetScore) {
+      const overlay = document.getElementById('matchOverlay');
+      overlay.classList.remove('hidden');
+      document.getElementById('overlayTargetScore').textContent = targetScore;
+      document.getElementById('overlayWinnerText').textContent =
+        'Winner: ' + (winnerName || 'Unknown');
+    }
+
+    function leaveMatchAndReset() {
+      if (socket && socket.connected && currentRoomId) {
+        socket.emit('leaveRoom', { roomId: currentRoomId });
+        appendLog('Rời phòng vì trận đấu đã kết thúc', 'info');
+      }
+      currentRoomId = null;
+      document.getElementById('currentRoom').textContent = 'Chưa vào phòng';
+      document.getElementById('playersList').innerHTML = '';
+      document.getElementById('scoreboard').innerHTML = '';
+      lastState = null;
+    }
+
+    function scheduleLeaveMatch() {
+      if (autoLeaveTimeout) clearTimeout(autoLeaveTimeout);
+      autoLeaveTimeout = setTimeout(() => {
+        leaveMatchAndReset();
+      }, 5000); // 5s sau tự rời trận
+    }
+
+    function closeMatchOverlay() {
+      document.getElementById('matchOverlay').classList.add('hidden');
+      leaveMatchAndReset();
+    }
+
+    // ================= WS CONNECTION =================
+    function connectWs() {
+      const token = document.getElementById('tokenInput').value.trim();
+      if (!token) {
+        alert('Vui lòng dán JWT access_token');
+        return;
+      }
+
+      const payload = parseJwt(token);
+      if (!payload || !payload.sub) {
+        alert('Token không hợp lệ');
+        return;
+      }
+
+      myUserId = payload.sub;
+      myName = payload.name || '(no name)';
+      document.getElementById('meId').textContent = myUserId;
+      document.getElementById('meName').textContent = myName;
+
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+      }
+
+      appendLog('Đang kết nối WS...', 'info');
+
+      socket = io(WS_BASE, {
+        query: { token },
+      });
+
+      socket.on('connect', () => {
+        appendLog('WS connected: ' + socket.id, 'info');
+        setConnStatus('WS: Connected', true);
+
+        if (inputSender) clearInterval(inputSender);
+        inputSender = setInterval(() => {
+          if (!currentRoomId) return;
+          if (!socket || !socket.connected) return;
+          socket.emit('input', {
+            roomId: currentRoomId,
+            input: inputState,
+          });
+        }, 50);
+      });
+
+      socket.on('disconnect', () => {
+        appendLog('WS disconnected', 'warn');
+        setConnStatus('WS: Disconnected', false);
+        currentRoomId = null;
+        document.getElementById('currentRoom').textContent = 'Chưa vào phòng';
+        document.getElementById('playersList').innerHTML = '';
+        document.getElementById('scoreboard').innerHTML = '';
+        document.getElementById('matchStatusText').textContent = 'chưa bắt đầu';
+        document.getElementById('matchTarget').textContent = '-';
+        document.getElementById('matchStateLabel').textContent = 'N/A';
+        document.getElementById('matchStateLabel').classList.remove('active', 'finished');
+        closeMatchOverlay();
+        lastState = null;
+        if (inputSender) clearInterval(inputSender);
+      });
+
+      socket.on('roomCreated', (room) => {
+        appendLog('Room created: ' + room.id, 'info');
+        document.getElementById('roomIdInput').value = room.id;
+        alert('Room created: ' + room.id);
+      });
+
+      socket.on('joinedRoom', (data) => {
+        currentRoomId = data.roomId;
+        document.getElementById('currentRoom').textContent = data.roomId;
+        appendLog('Joined room: ' + data.roomId, 'info');
+        socket.emit('subscribeState', { roomId: data.roomId });
+      });
+
+      socket.on('playersUpdate', (players) => {
+        updatePlayers(players);
+      });
+
+      socket.on('chatMessage', (msg) => {
+        appendChat(msg);
+      });
+
+      socket.on('playerKicked', (data) => {
+        appendLog('Player kicked: ' + data.userId, 'warn');
+        addSystemChat('Player ' + data.userId + ' đã bị kick.');
+      });
+
+      socket.on('errorMessage', (err) => {
+        appendLog('Error from server: ' + err, 'err');
+        addSystemChat('Error: ' + err);
+      });
+
+      socket.on('state', (state) => {
+        handleState(state);
+      });
+
+      socket.on('matchSearching', (data) => {
+        addSystemChat(`🔍 Searching 1v1 match...`);
+        appendLog('Searching match mode ' + (data.mode || '1v1'), 'info');
+      });
+
+      socket.on('matchCanceled', () => {
+        addSystemChat('❌ Match search cancelled');
+        appendLog('Match cancelled', 'warn');
+      });
+
+      socket.on('matchFound', (data) => {
+        console.log('MATCH FOUND:', data);
+        addSystemChat(`✅ Match found! Roomid: ${data.roomId}`);
+        appendLog('Match found! Room: ' + data.roomId, 'info');
+
+        // tự join room server đã tạo
+        document.getElementById('roomIdInput').value = data.roomId;
+        socket.emit('joinRoom', { roomId: data.roomId });
+      });
+    }
+
+    function disconnectWs() {
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+      }
+    }
+
+    // ================= ROOM & CHAT =================
+    function createRoom() {
+      if (!socket || !socket.connected) {
+        alert('Chưa connect WS');
+        return;
+      }
+      const name = document.getElementById('roomNameInput').value.trim() || 'Tank Room';
+      socket.emit('createRoom', { name });
+      appendLog('Emit createRoom: ' + name, 'info');
+    }
+
+    function joinRoom() {
+      if (!socket || !socket.connected) {
+        alert('Chưa connect WS');
+        return;
+      }
+      const roomId = document.getElementById('roomIdInput').value.trim();
+      if (!roomId) {
+        alert('Nhập Room ID');
+        return;
+      }
+      socket.emit('joinRoom', { roomId });
+      appendLog('Emit joinRoom: ' + roomId, 'info');
+    }
+
+    function sendChat() {
+      if (!socket || !socket.connected) return;
+      if (!currentRoomId) {
+        alert('Chưa vào phòng');
+        return;
+      }
+      const input = document.getElementById('chatInput');
+      const msg = input.value.trim();
+      if (!msg) return;
+      socket.emit('chat', {
+        roomId: currentRoomId,
+        message: msg,
+      });
+      input.value = '';
+    }
+
+    function kickUser() {
+      if (!socket || !socket.connected) return;
+      if (!currentRoomId) {
+        alert('Chưa vào phòng');
+        return;
+      }
+      const target = document.getElementById('kickUserIdInput').value.trim();
+      if (!target) {
+        alert('Nhập userId cần kick');
+        return;
+      }
+      socket.emit('kick', { roomId: currentRoomId, targetUserId: target });
+      appendLog('Emit kick userId=' + target, 'warn');
+    }
+
+    function updatePlayers(players) {
+      const list = document.getElementById('playersList');
+      list.innerHTML = '';
+      players.forEach((p) => {
+        const item = document.createElement('div');
+        item.className = 'players-list-item';
+        const left = document.createElement('div');
+        left.innerHTML = `<span class="name">${p.name}</span><br/><span class="id">${p.id}</span>`;
+        const right = document.createElement('div');
+        if (p.id === myUserId) {
+          const me = document.createElement('span');
+          me.className = 'me';
+          me.textContent = 'YOU';
+          right.appendChild(me);
+        }
+        item.appendChild(left);
+        item.appendChild(right);
+        list.appendChild(item);
+      });
+    }
+
+    function addSystemChat(text) {
+      const box = document.getElementById('chatMessages');
+      const line = document.createElement('div');
+      line.className = 'chat-line';
+      line.innerHTML = `<span class="chat-system">[System]</span> ${text}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function appendChat(msg) {
+      const box = document.getElementById('chatMessages');
+      const line = document.createElement('div');
+      line.className = 'chat-line';
+      const isSelf = msg.userId === myUserId;
+      const nameClass = isSelf ? 'chat-name chat-self' : 'chat-name';
+      line.innerHTML = `<span class="${nameClass}">${msg.name || msg.userId}</span>: ${msg.message}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    document.getElementById('chatInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendChat();
+      }
+    });
+
+    // ================= GAME STATE HANDLING =================
+    function handleState(state) {
+      lastState = state;
+      drawState();
+
+      const match = state.match || null;
+      const matchStatusText = document.getElementById('matchStatusText');
+      const matchTarget = document.getElementById('matchTarget');
+      const matchStateLabel = document.getElementById('matchStateLabel');
+
+      if (match) {
+        matchTarget.textContent = match.targetScore;
+        if (match.isActive) {
+          matchStatusText.textContent = 'đang diễn ra';
+          matchStateLabel.textContent = 'Active';
+          matchStateLabel.classList.remove('finished');
+          matchStateLabel.classList.add('active');
+        } else {
+          matchStatusText.textContent = 'đã kết thúc';
+          matchStateLabel.textContent = 'Finished';
+          matchStateLabel.classList.remove('active');
+          matchStateLabel.classList.add('finished');
+        }
+      } else {
+        matchStatusText.textContent = 'chưa bắt đầu';
+        matchTarget.textContent = '-';
+        matchStateLabel.textContent = 'N/A';
+        matchStateLabel.classList.remove('active', 'finished');
+      }
+
+      updateScoreboard(state);
+
+      if (match) {
+        if (lastMatchWasActive === null) {
+          lastMatchWasActive = match.isActive;
+        } else {
+          if (lastMatchWasActive && !match.isActive) {
+            const winner = findWinnerFromState(state);
+            openMatchOverlay(winner ? winner.name : 'Unknown', match.targetScore);
+            scheduleLeaveMatch();
+          }
+          lastMatchWasActive = match.isActive;
+        }
+      }
+    }
+
+    function findWinnerFromState(state) {
+      const tanks = state.tanks || [];
+      if (!tanks.length) return null;
+      let best = tanks[0];
+      for (let i = 1; i < tanks.length; i++) {
+        if ((tanks[i].score ?? 0) > (best.score ?? 0)) best = tanks[i];
+      }
+      return best;
+    }
+
+    function updateScoreboard(state) {
+      const cont = document.getElementById('scoreboard');
+      const tanks = state.tanks || [];
+      if (!tanks.length) {
+        cont.innerHTML = '<span style="color:#6b7280;">Chưa có người chơi trong trận.</span>';
+        return;
+      }
+
+      const match = state.match || null;
+      const isFinished = match && !match.isActive;
+      const winner = isFinished ? findWinnerFromState(state) : null;
+      const now = state.serverTime || Date.now();
+
+      let html = '<table><thead><tr>' +
+        '<th>Người chơi</th>' +
+        '<th>Score</th>' +
+        '<th>Kills</th>' +
+        '<th>Deaths</th>' +
+        '<th>Đạn</th>' +
+        '<th>Trạng thái</th>' +
+        '</tr></thead><tbody>';
+
+      tanks.forEach((t) => {
+        const isMe = t.id === myUserId;
+        const isWinner = winner && winner.id === t.id;
+
+        let statusCell = '';
+        if (t.isDead && t.respawnAt) {
+          const remain = Math.max(0, Math.ceil((t.respawnAt - now) / 1000));
+          statusCell = `Chết (${remain}s)`;
+        } else {
+          statusCell = t.isDead ? 'Chết' : 'Sống';
+        }
+
+        const ammoText = t.isReloading
+          ? 'Reload...'
+          : `${t.ammo ?? 0}/${t.maxAmmo ?? 20}`;
+
+        html += `<tr class="${isMe ? 'me ' : ''
+          }${isWinner && isFinished ? 'finished-winner' : ''}">`;
+        html += `<td>${isMe ? (myName || t.id.slice(0, 6)) + ' (You)' : t.id.slice(0, 8)}</td>`;
+        html += `<td>${t.score ?? 0}</td>`;
+        html += `<td>${t.kills ?? 0}</td>`;
+        html += `<td>${t.deaths ?? 0}</td>`;
+        html += `<td>${ammoText}</td>`;
+        html += `<td class="${t.isDead ? 'status-dead' : 'status-alive'}">${statusCell}</td>`;
+        html += '</tr>';
+      });
+
+      html += '</tbody></table>';
+      cont.innerHTML = html;
+    }
+
+    // ================= GAME RENDER =================
+    function drawState() {
+      if (!lastState) return;
+
+      const { tanks = [], bullets = [], obstacles = [] } = lastState;
+
+      const w = canvas.width;
+      const h = canvas.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // background + grid
+      ctx.save();
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 1;
+      const gridSize = 40;
+      for (let x = 0; x < w; x += gridSize) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      for (let y = 0; y < h; y += gridSize) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Obstacles
+      obstacles.forEach((o) => {
+        const { x, y } = o.position;
+        const halfW = o.width / 2;
+        const halfH = o.height / 2;
+
+        ctx.save();
+        ctx.translate(x, y);
+
+        if (o.type === 'wall') {
+          ctx.fillStyle = 'rgba(148,163,184,0.75)';
+          ctx.strokeStyle = '#020617';
+        } else {
+          ctx.fillStyle = 'rgba(55,65,81,0.85)';
+          ctx.strokeStyle = '#020617';
+        }
+
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-halfW, -halfH, o.width, o.height, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Bullets
+      bullets.forEach((b) => {
+        ctx.save();
+        ctx.translate(b.position.x, b.position.y);
+        ctx.beginPath();
+        ctx.fillStyle = '#facc15';
+        ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Tanks
+      tanks.forEach((t) => {
+        const isMe = t.id === myUserId;
+        const x = t.position.x;
+        const y = t.position.y;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(t.direction);
+
+        // body
+        ctx.beginPath();
+        ctx.fillStyle = isMe ? '#22c55e' : '#60a5fa';
+        ctx.strokeStyle = 'rgba(15,23,42,0.9)';
+        ctx.lineWidth = 2;
+        ctx.roundRect(-18, -14, 36, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // turret
+        ctx.beginPath();
+        ctx.fillStyle = '#0f172a';
+        ctx.roundRect(-12, -10, 20, 20, 8);
+        ctx.fill();
+
+        // barrel
+        ctx.beginPath();
+        ctx.strokeStyle = isMe ? '#bbf7d0' : '#dbeafe';
+        ctx.lineWidth = 4;
+        ctx.moveTo(8, 0);
+        ctx.lineTo(26, 0);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // HP & name/score
+        ctx.save();
+        ctx.translate(x, y - 24);
+        const barW = 40;
+        const barH = 4;
+        const hpRatio = Math.max(0, Math.min(1, (t.hp ?? 0) / 100));
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(-barW / 2, 0, barW, barH);
+        ctx.fillStyle = hpRatio > 0.4 ? '#22c55e' : '#f97373';
+        ctx.fillRect(-barW / 2, 0, barW * hpRatio, barH);
+
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#e5e7eb';
+        const nameLabel = isMe ? (myName || t.id.slice(0, 6)) + ' (You)' : t.id.slice(0, 6);
+        ctx.fillText(`${nameLabel} • ${t.score ?? 0} pts`, 0, -4);
+        ctx.restore();
+
+        // Dead icon
+        if (t.isDead) {
+          ctx.save();
+          ctx.translate(x, y - 40);
+          ctx.font = '12px system-ui';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#f97373';
+          ctx.fillText('💀', 0, 0);
+          ctx.restore();
+        }
+
+        // Reload text
+        if (t.isReloading) {
+          ctx.save();
+          ctx.translate(x, y - 52);
+          ctx.font = '9px system-ui';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#fde68a';
+          ctx.fillText('RELOAD', 0, 0);
+          ctx.restore();
+        }
+      });
+    }
+
+    // Safari / old browsers roundRect polyfill
+    if (!CanvasRenderingContext2D.prototype.roundRect) {
+      CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        this.beginPath();
+        this.moveTo(x + r, y);
+        this.arcTo(x + w, y, x + w, y + h, r);
+        this.arcTo(x + w, y + h, x, y + h, r);
+        this.arcTo(x, y + h, x, y, r);
+        this.arcTo(x, y, x + w, y, r);
+        this.closePath();
+        return this;
+      };
+    }
+
+    // ================= INPUT HANDLING =================
+    const keyMap = {
+      KeyW: 'up',
+      KeyS: 'down',
+      KeyA: 'left',
+      KeyD: 'right',
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+      KeyQ: 'rotateLeft',
+      KeyE: 'rotateRight',
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      const action = keyMap[e.code];
+      if (action) {
+        inputState[action] = true;
+      }
+      if (e.code === 'KeyJ') {
+        const now = Date.now();
+        if (now - lastShootTime > SHOOT_COOLDOWN_MS) {
+          lastShootTime = now;
+          inputState.shoot = true;
+          setTimeout(() => {
+            inputState.shoot = false;
+          }, 60);
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const action = keyMap[e.code];
+      if (action) {
+        inputState[action] = false;
+      }
+    });
+
+    function findMatch() {
+      if (!socket || !socket.connected) {
+        alert('Chưa connect WS');
+        return;
+      }
+      socket.emit('findMatch', { mode: '1v1' });
+      appendLog('Searching match (1v1)...', 'info');
+      addSystemChat('Đang tìm trận...');
+    }
+
+    function cancelMatch() {
+      if (!socket || !socket.connected) {
+        alert('Chưa connect WS');
+        return;
+      }
+      socket.emit('cancelMatch');
+      appendLog('Cancel matchmaking', 'warn');
+      addSystemChat('Đã huỷ tìm trận');
+    }
+
+
+    // ================= INIT =================
+    setConnStatus('WS: Disconnected', false);
+    addSystemChat('Hướng dẫn: Login Google → Connect WS → tạo/join phòng → chơi bắn tank với vật cản và ammo 20 viên, reload 3s.');
+  </script>
+</body>
+
+</html>

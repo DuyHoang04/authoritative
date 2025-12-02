@@ -1,0 +1,610 @@
+// src/game/game.service.ts
+
+import { Injectable, Logger } from '@nestjs/common';
+import { Bullet, Obstacle, PlayerInput, Tank } from './game.types';
+import { randomUUID } from 'crypto';
+import { MatchService } from 'src/match/match.service';
+import { MapService } from './map.service';
+
+interface GameRoom {
+    tanks: Map<string, Tank>;
+    bullets: Map<string, Bullet>;
+    obstacles: Map<string, Obstacle>;
+    inputs: Map<string, PlayerInput>;
+    listeners: ((state: any) => void)[];
+    match: MatchState;
+}
+
+interface MatchState {
+    id: string;
+    isActive: boolean;
+    startedAt: number;
+    finishedAt?: number;
+    targetScore: number;
+}
+
+@Injectable()
+export class GameService {
+    private readonly logger = new Logger(GameService.name);
+
+    // Mỗi room là 1 instance game nhỏ
+    private rooms: Map<string, GameRoom> = new Map();
+
+    // Tick server: 30 lần / giây
+    private readonly TICK_RATE = 30;
+
+    private readonly MAP_WIDTH = 800;
+    private readonly MAP_HEIGHT = 380;
+
+    // Hitbox
+    private readonly TANK_RADIUS = 18;
+    private readonly BULLET_RADIUS = 4;
+    private readonly BULLET_DAMAGE = 25;
+
+    private readonly SNAPSHOT_INTERVAL_MS = 1000 / 20; // ~20 state/s
+
+    private readonly RESPAWN_DELAY_MS = 10_000; // chetes 10 giây thì hs
+
+    private readonly SHOT_COOLDOWN_MS = 200; // tốc đạn
+
+    private readonly MAX_AMMO = 20;
+    private readonly RELOAD_TIME_MS = 3_000;
+
+    // Obstacles
+    private readonly MIN_OBSTACLES = 5;
+    private readonly MAX_OBSTACLES = 10;
+    private readonly OBSTACLE_MIN_SIZE = 40;
+    private readonly OBSTACLE_MAX_SIZE = 100;
+
+
+    private lastSnapshotAt: Map<string, number> = new Map();
+
+    constructor(private matchService: MatchService, private mapService: MapService) {
+        const tickMs = 1000 / this.TICK_RATE;
+        setInterval(() => this.tickAllRooms(), tickMs);
+        this.logger.log(`Game loop started at ${this.TICK_RATE} ticks per second`);
+    }
+
+    async createRoom(roomId: string) {
+        if (this.rooms.has(roomId)) return;
+
+        const match = await this.matchService.createMatch(roomId, 3);
+
+        const map = this.mapService.getDefaultMap();
+        if (!map) {
+            throw new Error('No default map loaded');
+        }
+
+        const room: GameRoom = {
+            tanks: new Map(),
+            bullets: new Map(),
+            obstacles: new Map(),
+            inputs: new Map(),
+            listeners: [],
+            match: {
+                id: match.id,
+                isActive: true,
+                startedAt: Date.now(),
+                targetScore: match.targetScore,
+            },
+        };
+
+
+        for (const o of map.obstacles) {
+            room.obstacles.set(o.id, {
+                id: o.id,
+                position: { x: o.x, y: o.y },
+                width: o.width,
+                height: o.height,
+                type: o.type,
+            });
+        }
+
+        this.rooms.set(roomId, room);
+        this.lastSnapshotAt.set(roomId, Date.now());
+
+        // Tạo obstacles cho map
+        //const room = this.rooms.get(roomId);
+        // if (room) {
+        //     this.generateObstacles(room);
+        // }
+
+        this.logger.log(`Created game room: ${roomId}`);
+    }
+
+    deleteRoom(roomId: string) {
+        this.rooms.delete(roomId);
+        this.lastSnapshotAt.delete(roomId);
+        this.logger.log(`Deleted game room: ${roomId}`);
+    }
+
+    addListener(roomId: string, listener: (state: any) => void) {
+        const room = this.rooms.get(roomId);
+        if (!room) return;
+        room.listeners.push(listener);
+    }
+
+    joinRoom(roomId: string, userId: string) {
+        const room = this.rooms.get(roomId);
+        if (!room) {
+            this.logger.warn(`joinRoom(): room ${roomId} not found`);
+            return;
+        }
+
+        if (room.tanks.has(userId)) return;
+
+        const tank: Tank = {
+            id: userId,
+            position: this.randomSpawnPosition(),
+            direction: 0,
+            speed: 200,
+            hp: 100,
+            lastUpdateTime: Date.now(),
+            score: 0,
+            kills: 0,
+            deaths: 0,
+            isDead: false,
+            respawnAt: undefined,
+
+            maxAmmo: this.MAX_AMMO,
+            ammo: this.MAX_AMMO,
+            isReloading: false,
+            reloadUntil: undefined,
+            lastShotAt: 0,
+        };
+
+
+        room.tanks.set(userId, tank);
+        room.inputs.set(userId, {
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+            rotateLeft: false,
+            rotateRight: false,
+            shoot: false,
+        });
+
+        this.logger.log(`User ${userId} joined game room ${roomId}`);
+    }
+
+    leaveRoom(roomId: string, userId: string) {
+        const room = this.rooms.get(roomId);
+        if (!room) return;
+
+        room.tanks.delete(userId);
+        room.inputs.delete(userId);
+
+        // Xoá toàn bộ bullet do user đó bắn (optional)
+        for (const [bulletId, bullet] of room.bullets) {
+            if (bullet.ownerId === userId) {
+                room.bullets.delete(bulletId);
+            }
+        }
+
+        this.logger.log(`User ${userId} left game room ${roomId}`);
+
+        if (room.tanks.size === 0 && room.listeners.length === 0) {
+            this.deleteRoom(roomId);
+        }
+    }
+
+    updateInput(roomId: string, userId: string, input: PlayerInput) {
+        const room = this.rooms.get(roomId);
+        if (!room) return;
+
+        if (!room.inputs.has(userId)) {
+            return;
+        }
+
+        room.inputs.set(userId, input);
+    }
+
+    private tickAllRooms() {
+        const dt = 1 / this.TICK_RATE;
+        const now = Date.now();
+
+        for (const [roomId, room] of this.rooms) {
+            this.updateRoom(roomId, room, dt, now);
+        }
+    }
+
+    private updateRoom(roomId: string, room: GameRoom, dt: number, now: number) {
+
+        // Nếu trận đấu chưa bắt đầu hoặc đã kết thúc thì chỉ gửi snapshot thôi
+        if (!room.match.isActive) {
+            const lastSnap = this.lastSnapshotAt.get(roomId) ?? 0;
+            if (now - lastSnap >= this.SNAPSHOT_INTERVAL_MS) {
+                this.broadcastState(roomId, room, now);
+                this.lastSnapshotAt.set(roomId, now);
+            }
+            return;
+        }
+
+        // hồi sinh sau 10s
+        for (const tank of room.tanks.values()) {
+            if (tank.isDead && tank.respawnAt && now >= tank.respawnAt) {
+                tank.position = this.randomSpawnPosition();
+                tank.hp = 100;
+                tank.isDead = false;
+                tank.respawnAt = undefined;
+                tank.ammo = tank.maxAmmo;
+                tank.isReloading = false;
+                tank.reloadUntil = undefined;
+            }
+        }
+
+        for (const tank of room.tanks.values()) {
+            if (tank.isReloading && tank.reloadUntil && now >= tank.reloadUntil) {
+                tank.isReloading = false;
+                tank.reloadUntil = undefined;
+                tank.ammo = tank.maxAmmo;
+            }
+        }
+
+        // update các state tank còn lại
+        for (const [userId, tank] of room.tanks) {
+            if (tank.isDead) continue;
+            const input = room.inputs.get(userId);
+            if (!input) continue;
+            this.applyInputToTank(room, tank, input, dt, now);
+        }
+
+        //  Update bullets (di chuyển + xoá khi ra ngoài map hoặc trúng obstacle)
+        for (const [id, bullet] of room.bullets) {
+            bullet.position.x += Math.cos(bullet.direction) * bullet.speed * dt;
+            bullet.position.y += Math.sin(bullet.direction) * bullet.speed * dt;
+            if (
+                bullet.position.x < 0 ||
+                bullet.position.y < 0 ||
+                bullet.position.x > this.MAP_WIDTH ||
+                bullet.position.y > this.MAP_HEIGHT
+            ) {
+                room.bullets.delete(id);
+            }
+
+            // Kiểm tra va chạm với obstacles
+            if (this.checkBulletObstacleCollision(room, bullet)) {
+                room.bullets.delete(id);
+            }
+        }
+
+        // bullet trúng tank
+        this.handleBulletCollisions(room, now, roomId);
+
+        // gửi lại snapshot state cho client (giảm tần suất để đỡ tốn băng thông)
+        const lastSnap = this.lastSnapshotAt.get(roomId) ?? 0;
+        if (now - lastSnap >= this.SNAPSHOT_INTERVAL_MS) {
+            this.broadcastState(roomId, room, now);
+            this.lastSnapshotAt.set(roomId, now);
+        }
+    }
+
+    // ========= Logic di chuyển & va chạm =========
+
+    private applyInputToTank(
+        room: GameRoom,
+        tank: Tank,
+        input: PlayerInput,
+        dt: number,
+        now: number,
+    ) {
+        let dx = 0,
+            dy = 0;
+
+        if (input.up) dy -= 1;
+        if (input.down) dy += 1;
+        if (input.left) dx -= 1;
+        if (input.right) dx += 1;
+
+        const len = Math.hypot(dx, dy);
+        if (len > 0) {
+            dx /= len;
+            dy /= len;
+        }
+
+        // di chuyển
+        const oldX = tank.position.x;
+        const oldY = tank.position.y;
+
+        tank.position.x += dx * tank.speed * dt;
+        tank.position.y += dy * tank.speed * dt;
+
+        tank.position.x = Math.max(this.TANK_RADIUS, Math.min(this.MAP_WIDTH - this.TANK_RADIUS, tank.position.x));
+        tank.position.y = Math.max(this.TANK_RADIUS, Math.min(this.MAP_HEIGHT - this.TANK_RADIUS, tank.position.y));
+
+        // Kiểm tra va chạm với obstacles
+        if (this.checkTankObstacleCollision(room, tank)) {
+            // Revert lại vị trí cũ nếu va chạm
+            tank.position.x = oldX;
+            tank.position.y = oldY;
+        }
+
+        // xoay
+        const ROT_SPEED = Math.PI;
+        if (input.rotateLeft) tank.direction -= ROT_SPEED * dt;
+        if (input.rotateRight) tank.direction += ROT_SPEED * dt;
+
+        // 🔫 bắn: check cooldown + ammo + reload
+        if (input.shoot && !tank.isDead) {
+            const nowMs = now;
+            const sinceLastShot = nowMs - (tank.lastShotAt ?? 0);
+
+            if (
+                !tank.isReloading &&
+                tank.ammo > 0 &&
+                sinceLastShot >= this.SHOT_COOLDOWN_MS
+            ) {
+                this.spawnBullet(room, tank);
+                tank.ammo -= 1;
+                tank.lastShotAt = nowMs;
+
+                if (tank.ammo <= 0) {
+                    tank.isReloading = true;
+                    tank.reloadUntil = nowMs + this.RELOAD_TIME_MS;
+                }
+            }
+        }
+
+        tank.lastUpdateTime = now;
+    }
+
+
+    private spawnBullet(room: GameRoom, tank: Tank) {
+        const bulletId = randomUUID();
+        const offset = this.TANK_RADIUS + 8;
+
+        const bullet: Bullet = {
+            id: bulletId,
+            ownerId: tank.id,
+            direction: tank.direction,
+            position: {
+                x: tank.position.x + Math.cos(tank.direction) * offset,
+                y: tank.position.y + Math.sin(tank.direction) * offset,
+            },
+            speed: 200,
+            createdAt: Date.now(),
+        };
+
+        room.bullets.set(bulletId, bullet);
+    }
+
+    /** va chạm bullet với tank (trừ máu + respawn) */
+    private handleBulletCollisions(room: GameRoom, now: number, roomId: string) {
+        for (const [bulletId, bullet] of room.bullets) {
+            for (const [userId, tank] of room.tanks) {
+                // ko bắn trunhs chính mình
+                if (bullet.ownerId === userId) continue;
+                if (tank.isDead) continue;  // chết rồi ko tính nữa
+
+                const dx = bullet.position.x - tank.position.x;
+                const dy = bullet.position.y - tank.position.y;
+                const distSq = dx * dx + dy * dy;
+                const hitDist = this.TANK_RADIUS + this.BULLET_RADIUS;
+
+                if (distSq <= hitDist * hitDist) {
+                    // trúng tank
+                    tank.hp -= this.BULLET_DAMAGE;
+
+                    // xoá đạn
+                    room.bullets.delete(bulletId);
+
+                    if (tank.hp <= 0 && !tank.isDead) {
+                        tank.hp = 0;
+                        tank.isDead = true;
+                        tank.deaths++;
+                        tank.respawnAt = now + this.RESPAWN_DELAY_MS;
+                        tank.ammo = 0;
+                        tank.isReloading = false;
+                        tank.reloadUntil = undefined;
+
+                        const killer = room.tanks.get(bullet.ownerId);
+                        if (killer) {
+                            killer.kills++;
+                            killer.score++;
+
+                            if (killer.score >= room.match.targetScore && room.match.isActive) {
+                                this.finishMatch(roomId, room, killer.id, now);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+
+    private randomSpawnPosition() {
+        const map = this.mapService.getDefaultMap();
+        if (map && map.spawnPoints.length > 0) {
+            const idx = Math.floor(Math.random() * map.spawnPoints.length);
+            return { ...map.spawnPoints[idx] };
+        }
+
+        // fallback: random như cũ
+        const m = this.TANK_RADIUS + 10;
+        return {
+            x: m + Math.random() * (this.MAP_WIDTH - m * 2),
+            y: m + Math.random() * (this.MAP_HEIGHT - m * 2),
+        };
+    }
+
+    private async finishMatch(
+        roomId: string,
+        room: GameRoom,
+        winnerUserId: string,
+        now: number,
+    ) {
+        room.match.isActive = false;
+        room.match.finishedAt = now;
+
+        const stats = Array.from(room.tanks.values()).map((t) => ({
+            userId: t.id,
+            kills: t.kills,
+            deaths: t.deaths,
+            score: t.score,
+        }));
+
+        // lưu vào db
+        await this.matchService.finishMatch(room.match.id, winnerUserId, stats);
+
+        this.logger.log(
+            `Match ${room.match.id} in room ${roomId} ended. Winner: ${winnerUserId}`,
+        );
+    }
+
+    // ========= Snapshot state =========
+
+    private broadcastState(roomId: string, room: GameRoom, now: number) {
+        const state = {
+            tanks: Array.from(room.tanks.values()),
+            bullets: Array.from(room.bullets.values()),
+            obstacles: Array.from(room.obstacles.values()),
+            serverTime: now,
+            map: {
+                width: this.MAP_WIDTH,
+                height: this.MAP_HEIGHT,
+            },
+            match: {
+                id: room.match.id,
+                isActive: room.match.isActive,
+                targetScore: room.match.targetScore,
+                startedAt: room.match.startedAt,
+                finishedAt: room.match.finishedAt ?? null,
+            },
+        };
+
+        for (const listener of room.listeners) {
+            listener(state);
+        }
+    }
+
+    // ========= Obstacle Generation =========
+
+    private generateObstacles(room: GameRoom) {
+        const count = Math.floor(
+            Math.random() * (this.MAX_OBSTACLES - this.MIN_OBSTACLES + 1) + this.MIN_OBSTACLES
+        );
+
+        for (let i = 0; i < count; i++) {
+            let attempts = 0;
+            const maxAttempts = 50;
+            let obstacle: Obstacle | null = null;
+
+            // Thử tạo obstacle cho đến khi không bị chồng lên nhau
+            while (attempts < maxAttempts) {
+                const width = Math.floor(
+                    Math.random() * (this.OBSTACLE_MAX_SIZE - this.OBSTACLE_MIN_SIZE) + this.OBSTACLE_MIN_SIZE
+                );
+                const height = Math.floor(
+                    Math.random() * (this.OBSTACLE_MAX_SIZE - this.OBSTACLE_MIN_SIZE) + this.OBSTACLE_MIN_SIZE
+                );
+
+                const x = width / 2 + Math.random() * (this.MAP_WIDTH - width);
+                const y = height / 2 + Math.random() * (this.MAP_HEIGHT - height);
+
+                const candidate: Obstacle = {
+                    id: randomUUID(),
+                    position: { x, y },
+                    width,
+                    height,
+                    type: Math.random() > 0.5 ? 'wall' : 'box',
+                };
+
+                // Kiểm tra không chồng lên obstacle khác
+                let overlaps = false;
+                for (const existing of room.obstacles.values()) {
+                    if (this.checkObstacleOverlap(candidate, existing)) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+
+                if (!overlaps) {
+                    obstacle = candidate;
+                    break;
+                }
+
+                attempts++;
+            }
+
+            if (obstacle) {
+                room.obstacles.set(obstacle.id, obstacle);
+            }
+        }
+
+        this.logger.log(`Generated ${room.obstacles.size} obstacles for room`);
+    }
+
+    private checkObstacleOverlap(a: Obstacle, b: Obstacle): boolean {
+        const dx = Math.abs(a.position.x - b.position.x);
+        const dy = Math.abs(a.position.y - b.position.y);
+        const minDistX = (a.width + b.width) / 2 + 10; // 10px buffer
+        const minDistY = (a.height + b.height) / 2 + 10;
+        return dx < minDistX && dy < minDistY;
+    }
+
+    // ========= Collision Detection =========
+
+    /** Kiểm tra va chạm giữa tank (circle) và obstacle (rectangle) */
+    private checkTankObstacleCollision(room: GameRoom, tank: Tank): boolean {
+        for (const obstacle of room.obstacles.values()) {
+            if (this.circleRectCollision(
+                tank.position.x,
+                tank.position.y,
+                this.TANK_RADIUS,
+                obstacle.position.x,
+                obstacle.position.y,
+                obstacle.width,
+                obstacle.height
+            )) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Kiểm tra va chạm giữa bullet (circle) và obstacle (rectangle) */
+    private checkBulletObstacleCollision(room: GameRoom, bullet: Bullet): boolean {
+        for (const obstacle of room.obstacles.values()) {
+            if (this.circleRectCollision(
+                bullet.position.x,
+                bullet.position.y,
+                this.BULLET_RADIUS,
+                obstacle.position.x,
+                obstacle.position.y,
+                obstacle.width,
+                obstacle.height
+            )) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Circle-Rectangle collision detection */
+    private circleRectCollision(
+        cx: number,
+        cy: number,
+        radius: number,
+        rectX: number,
+        rectY: number,
+        rectWidth: number,
+        rectHeight: number
+    ): boolean {
+        // Tìm điểm gần nhất trên rectangle so với tâm circle
+        const halfWidth = rectWidth / 2;
+        const halfHeight = rectHeight / 2;
+
+        const closestX = Math.max(rectX - halfWidth, Math.min(cx, rectX + halfWidth));
+        const closestY = Math.max(rectY - halfHeight, Math.min(cy, rectY + halfHeight));
+
+        // Tính khoảng cách từ tâm circle đến điểm gần nhất
+        const dx = cx - closestX;
+        const dy = cy - closestY;
+        const distanceSquared = dx * dx + dy * dy;
+
+        return distanceSquared <= radius * radius;
+    }
+}

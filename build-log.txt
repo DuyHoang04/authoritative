@@ -1,0 +1,12 @@
+Debugger listening on ws://127.0.0.1:55550/3d7f11f6-8207-4a4a-8fe3-c679cb3640fa
+For help, see: https://nodejs.org/en/docs/inspector
+Debugger attached.
+
+> authoritative@0.0.1 build
+> nest build
+
+Debugger listening on ws://127.0.0.1:64189/4bf8266f-8e84-4328-9391-767639df7042
+For help, see: https://nodejs.org/en/docs/inspector
+Debugger attached.
+Waiting for the debugger to disconnect...
+Waiting for the debugger to disconnect...

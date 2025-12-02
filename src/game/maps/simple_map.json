@@ -1,0 +1,49 @@
+{
+    "id": "simple_map",
+    "width": 800,
+    "height": 380,
+    "obstacles": [
+        {
+            "id": "wall_top",
+            "x": 400,
+            "y": 60,
+            "width": 600,
+            "height": 30,
+            "type": "wall"
+        },
+        {
+            "id": "wall_bottom",
+            "x": 400,
+            "y": 320,
+            "width": 600,
+            "height": 30,
+            "type": "wall"
+        },
+        {
+            "id": "box_left",
+            "x": 200,
+            "y": 190,
+            "width": 80,
+            "height": 80,
+            "type": "box"
+        },
+        {
+            "id": "box_right",
+            "x": 600,
+            "y": 190,
+            "width": 80,
+            "height": 80,
+            "type": "box"
+        }
+    ],
+    "spawnPoints": [
+        {
+            "x": 120,
+            "y": 190
+        },
+        {
+            "x": 680,
+            "y": 190
+        }
+    ]
+}
