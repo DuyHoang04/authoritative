@@ -705,6 +705,8 @@
             <span class="key-pill">Q / E – Xoay</span>
             <span class="key-pill">J – Bắn</span>
             <span class="key-pill">Shift – Lướt</span>
+            <span class="key-pill">1 – Basic</span>
+            <span class="key-pill">2 – Shotgun</span>
           </div>
           <div class="status-text">
             Tips: Nhặt item (Health/Ammo/Shield) để hồi máu, nạp đạn, và có khiên chặn đạn trong vài giây.
@@ -994,6 +996,7 @@
         alert('Chưa connect WS');
         return;
       }
+      console.log("CONNECT ")
       const name = document.getElementById('roomNameInput').value.trim() || 'Tank Room';
       socket.emit('createRoom', { name });
       appendLog('Emit createRoom: ' + name, 'info');
@@ -1465,7 +1468,29 @@
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         inputState.dash = true;
       }
+
+      if (e.code === 'Digit1') {
+        changeWeapon('basic_cannon');
+      }
+      if (e.code === 'Digit2') {
+        changeWeapon('shotgun');
+      }
     });
+
+    function changeWeapon(weaponCode) {
+      if (!socket || !socket.connected) {
+        appendLog('Không thể đổi súng: WS chưa connect', 'warn');
+        return;
+      }
+      if (!currentRoomId) {
+        appendLog('Không thể đổi súng: chưa ở trong phòng', 'warn');
+        return;
+      }
+      socket.emit('changeWeapon', { roomId: currentRoomId, weaponCode });
+      appendLog('Yêu cầu đổi súng: ' + weaponCode, 'info');
+      addSystemChat('Đổi sang súng: ' + weaponCode);
+    }
+
 
     window.addEventListener('keyup', (e) => {
       const action = keyMap[e.code];

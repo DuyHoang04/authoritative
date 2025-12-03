@@ -1,36 +1,31 @@
+
 import { Module } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
-import { GameModule } from './game/game.module';
-import { AuthModule } from './auth/auth.module';
-import { RoomModule } from './room/room.module';
-import { UserModule } from './user/user.module';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { User } from './user/user.entity';
-import { Room } from './room/room.entity';
-import { PlayerRoom } from './room/player-room.entity';
-import { ConfigModule } from '@nestjs/config';
-import { MatchModule } from './match/match.module';
-import { Match, MatchPlayer } from './match/match.entity';
-import { MatchmakingModule } from './matchmaking/matchmaking.module';
-
-
-const typeORM = TypeOrmModule.forRootAsync({
-  useFactory: () => ({
-    type: 'postgres',
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    username: process.env.DB_USER,
-    password: process.env.DB_PASS,
-    database: process.env.DB_NAME,
-    entities: [User, Room, PlayerRoom, Match, MatchPlayer],
-    synchronize: true, // dev: true, prod: false
-  }),
-});
+import { CommonModule } from './common/common.module';
+import { ConfigModule } from './config/config.module';
+import { DatabaseModule } from './database/database.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UserModule } from './modules/user/user.module';
+import { RoomModule } from './modules/room/room.module';
+import { GameModule } from './modules/game/game.module';
+import { MatchModule } from './modules/match/match.module';
+import { MatchmakingModule } from './modules/matchmaking/matchmaking.module';
+import { WeaponModule } from './modules/weapon/weapon.module';
 
 @Module({
-  imports: [ConfigModule.forRoot(), GameModule, AuthModule, RoomModule, UserModule, typeORM, MatchModule, MatchmakingModule],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    // Core modules
+    CommonModule,
+    ConfigModule,
+    DatabaseModule,
+
+    // Feature modules
+    AuthModule,
+    UserModule,
+    RoomModule,
+    GameModule,
+    MatchModule,
+    MatchmakingModule,
+    WeaponModule,
+  ],
 })
 export class AppModule { }
