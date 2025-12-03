@@ -560,7 +560,7 @@
     <div class="header">
       <div class="title">
         <h1><span class="logo">T</span> Tank Battle Test Client</h1>
-        <p>Google login · Phòng · Chat · Kick · Match · Obstacles · Ammo</p>
+        <p>Google login · Phòng · Chat · Kick · Match · Obstacles · Ammo · Items</p>
       </div>
       <div class="pill">
         <span class="pill-dot"></span>
@@ -621,7 +621,7 @@
               <button onclick="findMatch()">🎯 Find Match (1v1)</button>
               <button class="secondary" onclick="cancelMatch()">❌ Cancel</button>
             </div>
-            <p class="hint">Find Match sẽ tự tạo phòng và add bạn vào khi đủ 2 người.</p>
+            <p class="hint">Find Match sẽ tự tạo phòng và add bạn vào khi đủ 2 người (hoặc gặp bot nếu chờ lâu).</p>
 
             <label for="roomNameInput">Tên phòng mới</label>
             <input type="text" id="roomNameInput" placeholder="Ví dụ: Phòng Tank VIP" />
@@ -704,9 +704,10 @@
             <span class="key-pill">W A S D – Di chuyển</span>
             <span class="key-pill">Q / E – Xoay</span>
             <span class="key-pill">J – Bắn</span>
+            <span class="key-pill">Shift – Lướt</span>
           </div>
           <div class="status-text">
-            Tips: Mở 2 account Google, join cùng phòng để test obstacle, ammo, điểm & win.
+            Tips: Nhặt item (Health/Ammo/Shield) để hồi máu, nạp đạn, và có khiên chặn đạn trong vài giây.
           </div>
         </div>
 
@@ -746,6 +747,7 @@
       rotateLeft: false,
       rotateRight: false,
       shoot: false,
+      dash: false, // thêm dash để gửi cho server
     };
 
     let inputSender = null;
@@ -1203,10 +1205,17 @@
     function drawState() {
       if (!lastState) return;
 
-      const { tanks = [], bullets = [], obstacles = [] } = lastState;
+      const {
+        tanks = [],
+        bullets = [],
+        obstacles = [],
+        items = [],
+        serverTime,
+      } = lastState;
 
       const w = canvas.width;
       const h = canvas.height;
+      const now = serverTime || Date.now();
 
       ctx.clearRect(0, 0, w, h);
 
@@ -1257,6 +1266,53 @@
         ctx.restore();
       });
 
+      // Items (Power-ups)
+      items.forEach((it) => {
+        const x = it.position.x;
+        const y = it.position.y;
+        const r = it.radius || 12;
+
+        ctx.save();
+        ctx.translate(x, y);
+
+        // outer glow
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 4, 0, Math.PI * 2);
+        if (it.type === 'health') {
+          ctx.fillStyle = 'rgba(34,197,94,0.18)';
+        } else if (it.type === 'ammo') {
+          ctx.fillStyle = 'rgba(234,179,8,0.18)';
+        } else {
+          ctx.fillStyle = 'rgba(59,130,246,0.20)';
+        }
+        ctx.fill();
+
+        // core
+        ctx.beginPath();
+        if (it.type === 'health') {
+          ctx.fillStyle = '#22c55e';
+        } else if (it.type === 'ammo') {
+          ctx.fillStyle = '#eab308';
+        } else {
+          ctx.fillStyle = '#3b82f6';
+        }
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // icon
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0f172a';
+        let icon = '';
+        if (it.type === 'health') icon = '+';
+        else if (it.type === 'ammo') icon = 'A';
+        else icon = 'S';
+        ctx.fillText(icon, 0, 1);
+
+        ctx.restore();
+      });
+
       // Bullets
       bullets.forEach((b) => {
         ctx.save();
@@ -1273,6 +1329,21 @@
         const isMe = t.id === myUserId;
         const x = t.position.x;
         const y = t.position.y;
+
+        // Shield aura (nếu có)
+        if (t.shieldUntil && now <= t.shieldUntil) {
+          ctx.save();
+          ctx.translate(x, y);
+          const auraR = 26;
+          ctx.beginPath();
+          ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(59,130,246,0.22)';
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(129, 199, 255, 0.9)';
+          ctx.stroke();
+          ctx.restore();
+        }
 
         ctx.save();
         ctx.translate(x, y);
@@ -1391,12 +1462,18 @@
           }, 60);
         }
       }
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        inputState.dash = true;
+      }
     });
 
     window.addEventListener('keyup', (e) => {
       const action = keyMap[e.code];
       if (action) {
         inputState[action] = false;
+      }
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        inputState.dash = false;
       }
     });
 
@@ -1420,10 +1497,11 @@
       addSystemChat('Đã huỷ tìm trận');
     }
 
-
     // ================= INIT =================
     setConnStatus('WS: Disconnected', false);
-    addSystemChat('Hướng dẫn: Login Google → Connect WS → tạo/join phòng → chơi bắn tank với vật cản và ammo 20 viên, reload 3s.');
+    addSystemChat(
+      'Hướng dẫn: Login Google → Connect WS → tạo/join phòng → chơi bắn tank với vật cản, ammo giới hạn & nhặt item (health/ammo/shield).'
+    );
   </script>
 </body>
 

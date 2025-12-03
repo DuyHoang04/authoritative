@@ -1,11 +1,17 @@
-// src/game/game.types.ts
-
 export interface Vector2 {
     x: number;
     y: number;
 }
 
-// src/game/game.types.ts
+export type ItemType = 'health' | 'ammo' | 'shield';
+
+export interface Item {
+    id: string;
+    position: Vector2;
+    radius: number;
+    type: ItemType;
+    expiresAt?: number;
+}
 
 export interface Tank {
     id: string;          // userId
@@ -28,6 +34,13 @@ export interface Tank {
     isReloading: boolean;    // đang reload thì không bắn
     reloadUntil?: number;    // timestamp ms, khi nào reload xong
     lastShotAt?: number;     // lần bắn gần nhất, để cooldown
+
+    shieldUntil?: number;
+
+    // 🏃 dash/lướt
+    isDashing: boolean;          // đang lướt
+    dashUntil?: number;          // timestamp ms, khi nào lướt xong
+    dashCooldownUntil?: number;  // timestamp ms, khi nào có thể lướt lại
 }
 
 export interface Bullet {
@@ -55,4 +68,5 @@ export interface PlayerInput {
     rotateLeft: boolean;
     rotateRight: boolean;
     shoot: boolean;
+    dash: boolean;
 }

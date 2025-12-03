@@ -1,6 +1,6 @@
 // src/game/game.service.ts
 import { Injectable, Logger } from '@nestjs/common';
-import { Bullet, Obstacle, PlayerInput, Tank } from './game.types';
+import { Bullet, Obstacle, PlayerInput, Tank, Item, ItemType } from './game.types';
 import { randomUUID } from 'crypto';
 import { MatchService } from 'src/match/match.service';
 import { MapService } from './map.service';
@@ -9,6 +9,7 @@ interface GameRoom {
     tanks: Map<string, Tank>;
     bullets: Map<string, Bullet>;
     obstacles: Map<string, Obstacle>;
+    items: Map<string, Item>;
     inputs: Map<string, PlayerInput>;
     listeners: ((state: any) => void)[];
     match: MatchState;
@@ -27,6 +28,7 @@ export class GameService {
     private readonly logger = new Logger(GameService.name);
     private rooms: Map<string, GameRoom> = new Map();
     private lastSnapshotAt: Map<string, number> = new Map();
+    private lastItemSpawnAt: Map<string, number> = new Map(); // check item
 
     private readonly TICK_RATE = 30;
     private readonly MAP_WIDTH = 800;
@@ -40,6 +42,16 @@ export class GameService {
     private readonly SHOT_COOLDOWN_MS = 400;
     private readonly MAX_AMMO = 20;
     private readonly RELOAD_TIME_MS = 3_000;
+
+    private readonly MAX_ITEMS_PER_ROOM = 4;
+    private readonly ITEM_RADIUS = 12;
+    private readonly ITEM_RESPAWN_INTERVAL_MS = 5_000;   // 5s spawn 1 cái nếu thiếu
+    private readonly ITEM_LIFETIME_MS = 25_000;          // 25s tự biến mất
+    private readonly SHIELD_DURATION_MS = 5_000;
+
+    private readonly DASH_SPEED_MULTIPLIER = 2.5;  // tốc độ tăng 2.5 lần
+    private readonly DASH_DURATION_MS = 300;        // dash trong 300ms
+    private readonly DASH_COOLDOWN_MS = 3_000;      // cooldown 3 giây
 
     constructor(private matchService: MatchService, private mapService: MapService) {
         const tickMs = 1000 / this.TICK_RATE;
@@ -62,6 +74,7 @@ export class GameService {
             bullets: new Map(),
             obstacles: new Map(),
             inputs: new Map(),
+            items: new Map(),
             listeners: [],
             match: {
                 id: match.id,
@@ -83,12 +96,14 @@ export class GameService {
 
         this.rooms.set(roomId, room);
         this.lastSnapshotAt.set(roomId, Date.now());
+        this.lastItemSpawnAt.set(roomId, Date.now());
         this.logger.log(`Created game room: ${roomId}`);
     }
 
     deleteRoom(roomId: string) {
         this.rooms.delete(roomId);
         this.lastSnapshotAt.delete(roomId);
+        this.lastItemSpawnAt.delete(roomId);
         this.logger.log(`Deleted game room: ${roomId}`);
     }
 
@@ -124,6 +139,12 @@ export class GameService {
             isReloading: false,
             reloadUntil: undefined,
             lastShotAt: 0,
+
+            shieldUntil: undefined, // shield
+
+            isDashing: false,
+            dashUntil: undefined,
+            dashCooldownUntil: undefined,
         };
 
         room.tanks.set(userId, tank);
@@ -135,6 +156,7 @@ export class GameService {
             rotateLeft: false,
             rotateRight: false,
             shoot: false,
+            dash: false,
         });
 
         this.logger.log(`User ${userId} joined game room ${roomId}`);
@@ -177,7 +199,7 @@ export class GameService {
         }
     }
 
-    private updateRoom(roomId: string, room: GameRoom, dt: number, now: number) {
+     private updateRoom(roomId: string, room: GameRoom, dt: number, now: number) {
         if (!room.match.isActive) {
             const lastSnap = this.lastSnapshotAt.get(roomId) ?? 0;
             if (now - lastSnap >= this.SNAPSHOT_INTERVAL_MS) {
@@ -187,6 +209,7 @@ export class GameService {
             return;
         }
 
+        // hồi sinh
         for (const tank of room.tanks.values()) {
             if (tank.isDead && tank.respawnAt && now >= tank.respawnAt) {
                 tank.position = this.randomSpawnPosition();
@@ -196,9 +219,11 @@ export class GameService {
                 tank.ammo = tank.maxAmmo;
                 tank.isReloading = false;
                 tank.reloadUntil = undefined;
+                tank.shieldUntil = undefined;
             }
         }
 
+        // nạp đạn
         for (const tank of room.tanks.values()) {
             if (tank.isReloading && tank.reloadUntil && now >= tank.reloadUntil) {
                 tank.isReloading = false;
@@ -207,6 +232,15 @@ export class GameService {
             }
         }
 
+        // kết thúc dash
+        for (const tank of room.tanks.values()) {
+            if (tank.isDashing && tank.dashUntil && now >= tank.dashUntil) {
+                tank.isDashing = false;
+                tank.dashUntil = undefined;
+            }
+        }
+
+        // di chuyển + bắn
         for (const [userId, tank] of room.tanks) {
             if (tank.isDead) continue;
             const input = room.inputs.get(userId);
@@ -214,6 +248,7 @@ export class GameService {
             this.applyInputToTank(room, tank, input, dt, now);
         }
 
+        // bắn(có vật cản...)
         for (const [id, bullet] of room.bullets) {
             bullet.position.x += Math.cos(bullet.direction) * bullet.speed * dt;
             bullet.position.y += Math.sin(bullet.direction) * bullet.speed * dt;
@@ -232,7 +267,14 @@ export class GameService {
             }
         }
 
+        // đạn bắn trúng tank
         this.handleBulletCollisions(room, now, roomId);
+
+        // tank nhặt item
+        this.handleItemPickups(room, now);
+
+        // check item
+        this.updateItems(roomId, room, now);
 
         const lastSnap = this.lastSnapshotAt.get(roomId) ?? 0;
         if (now - lastSnap >= this.SNAPSHOT_INTERVAL_MS) {
@@ -247,7 +289,7 @@ export class GameService {
             }
         }
 
-        // Sau đó mới xử lý applyInput cho mọi tank (người + bot)
+        // xử lý applyInput cho  tank (người + bot)
         for (const [userId, tank] of room.tanks) {
             if (tank.isDead) continue;
             const input = room.inputs.get(userId);
@@ -263,6 +305,13 @@ export class GameService {
         dt: number,
         now: number,
     ) {
+        // Xử lý dash
+        if (input.dash && !tank.isDashing && (!tank.dashCooldownUntil || now >= tank.dashCooldownUntil)) {
+            tank.isDashing = true;
+            tank.dashUntil = now + this.DASH_DURATION_MS;
+            tank.dashCooldownUntil = now + this.DASH_COOLDOWN_MS;
+        }
+
         let dx = 0, dy = 0;
 
         if (input.up) dy -= 1;
@@ -279,8 +328,10 @@ export class GameService {
         const oldX = tank.position.x;
         const oldY = tank.position.y;
 
-        tank.position.x += dx * tank.speed * dt;
-        tank.position.y += dy * tank.speed * dt;
+        // Áp dụng tốc độ (có dash thì tăng lên)
+        const speedMultiplier = tank.isDashing ? this.DASH_SPEED_MULTIPLIER : 1;
+        tank.position.x += dx * tank.speed * speedMultiplier * dt;
+        tank.position.y += dy * tank.speed * speedMultiplier * dt;
 
         tank.position.x = Math.max(this.TANK_RADIUS, Math.min(this.MAP_WIDTH - this.TANK_RADIUS, tank.position.x));
         tank.position.y = Math.max(this.TANK_RADIUS, Math.min(this.MAP_HEIGHT - this.TANK_RADIUS, tank.position.y));
@@ -347,7 +398,14 @@ export class GameService {
                 const distSq = dx * dx + dy * dy;
                 const hitDist = this.TANK_RADIUS + this.BULLET_RADIUS;
 
+                // bắn trúng
                 if (distSq <= hitDist * hitDist) {
+                    // bắn trúng bay khiên
+                    if (tank.shieldUntil && now <= tank.shieldUntil) {
+                        tank.shieldUntil = undefined;
+                        room.bullets.delete(bulletId);
+                        break;
+                    }
                     tank.hp -= this.BULLET_DAMAGE;
                     room.bullets.delete(bulletId);
 
@@ -427,11 +485,13 @@ export class GameService {
     }
 
 
+    // cập nhật state trận
     private broadcastState(roomId: string, room: GameRoom, now: number) {
         const state = {
             tanks: Array.from(room.tanks.values()),
             bullets: Array.from(room.bullets.values()),
             obstacles: Array.from(room.obstacles.values()),
+            items: Array.from(room.items.values()),
             serverTime: now,
             map: {
                 width: this.MAP_WIDTH,
@@ -541,6 +601,7 @@ export class GameService {
             rotateLeft: false,
             rotateRight: false,
             shoot: false,
+            dash: false,
         };
 
         if (!target) return input; // không có ai → đứng im
@@ -614,6 +675,115 @@ export class GameService {
         }
 
         return input;
+    }
+
+
+    // ITEM
+
+    private updateItems(roomId: string, room: GameRoom, now: number) {
+        // delete các item hết time
+        for (const [id, item] of room.items) {
+            if (item.expiresAt && item.expiresAt <= now) {
+                room.items.delete(id);
+            }
+        }
+
+        const lastSpawn = this.lastItemSpawnAt.get(roomId) ?? 0;
+        if (room.items.size >= this.MAX_ITEMS_PER_ROOM) return;
+        if (now - lastSpawn < this.ITEM_RESPAWN_INTERVAL_MS) return;
+
+        if (this.spawnRandomItem(room, now)) {
+            this.lastItemSpawnAt.set(roomId, now);
+        }
+    }
+
+    private spawnRandomItem(room: GameRoom, now: number): boolean {
+        let attempts = 0;
+        while (attempts < 20) {
+            const pos = this.randomSpawnPosition();
+            const type = this.randomItemType();
+
+            const item: Item = {
+                id: randomUUID(),
+                position: pos,
+                radius: this.ITEM_RADIUS,
+                type,
+                expiresAt: now + this.ITEM_LIFETIME_MS,
+            };
+
+            if (this.isItemColliding(room, item)) {
+                attempts++;
+                continue;
+            }
+
+            room.items.set(item.id, item);
+            return true;
+        }
+        return false;
+    }
+
+    private randomItemType(): ItemType {
+        const r = Math.random();
+        if (r < 0.4) return 'health';  // 40% heal
+        if (r < 0.8) return 'ammo';    // 40% đạn
+        return 'shield';              // 20% shield
+    }
+
+
+    private isItemColliding(room: GameRoom, item: Item): boolean {
+        // tránh ko gen ở chỗ vật cản
+        for (const obstacle of room.obstacles.values()) {
+            if (
+                this.circleRectCollision(
+                    item.position.x,
+                    item.position.y,
+                    item.radius,
+                    obstacle.position.x,
+                    obstacle.position.y,
+                    obstacle.width,
+                    obstacle.height,
+                )
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // nhặt item
+    private handleItemPickups(room: GameRoom, now: number) {
+        for (const tank of room.tanks.values()) {
+            if (tank.isDead) continue;
+
+            for (const [itemId, item] of room.items) {
+                const dx = item.position.x - tank.position.x;
+                const dy = item.position.y - tank.position.y;
+                const distSq = dx * dx + dy * dy;
+                const pickDist = this.TANK_RADIUS + item.radius;
+
+                if (distSq <= pickDist * pickDist) {
+                    this.applyItemEffect(tank, item.type, now);
+                    room.items.delete(itemId);
+                }
+            }
+        }
+    }
+
+    // acive hiệu ứng
+    private applyItemEffect(tank: Tank, type: ItemType, now: number) {
+        switch (type) {
+            case 'health':
+                tank.hp = Math.min(100, tank.hp + 40);
+                break;
+            case 'ammo':
+                tank.ammo = tank.maxAmmo;
+                tank.isReloading = false;
+                tank.reloadUntil = undefined;
+                break;
+            case 'shield':
+                tank.shieldUntil = now + this.SHIELD_DURATION_MS;
+                break;
+        }
     }
 
 }
